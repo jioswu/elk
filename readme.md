@@ -1,4 +1,4 @@
-官方的docker启动方案
+elk官方的docker启动方案,读取Redis日志写入elastic
 
 # 1.新建一个.env文件修改相关密码
 ```
@@ -45,7 +45,7 @@ input {
     password => redispassword#没有密码删掉这一行
     db => 0
     data_type => "list"
-    key => "elk:logs"
+    key => "elk:logs" #Redis写入的key
     codec => "json"
   }
 }
@@ -88,7 +88,20 @@ output {
 
 ```
 
-# 3.运行 `docker compose up -d`
+# 3.运行 
+`docker compose up -d`
+
+
+# 4.日志写入Redis格式如下,
+`LPUSH elk:logs`
+```
+{
+    "timestamp": "2025-09-02 15:26:35",
+    "level": "info",
+    "message": "这个是日志格式",
+    "context": []
+}
+```
 
 https://github.com/elastic/elasticsearch
 
