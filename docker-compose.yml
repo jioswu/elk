@@ -1,0 +1,123 @@
+services:
+  setup:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${STACK_VERSION}
+    user: "0"
+    command: >
+      bash -c '
+        echo "Waiting for Elasticsearch availability";
+        # 循环检查Elasticsearch是否可用时添加身份验证
+        until curl -s -u "elastic:${ELASTIC_PASSWORD}" http://es01:9200; do
+          echo "Elasticsearch not available yet, sleeping...";
+          sleep 10;
+        done;
+        echo "Setting kibana_system password";
+        until curl -s -X POST -u "elastic:${ELASTIC_PASSWORD}" -H "Content-Type: application/json" http://es01:9200/_security/user/kibana_system/_password -d "{\"password\":\"${KIBANA_PASSWORD}\"}" | grep -q "^{}"; do sleep 10; done;
+        echo "All done!";
+      '
+    healthcheck:
+      test:  [
+          "CMD-SHELL",
+          "ps",
+        ]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+  es01:
+    depends_on:
+      setup:
+        condition: service_healthy
+    image: docker.elastic.co/elasticsearch/elasticsearch:${STACK_VERSION}
+    labels:
+      co.elastic.logs/module: elasticsearch
+    volumes:
+      - esdata01:/usr/share/elasticsearch/data
+    ports:
+      - ${ES_PORT}:9200
+    environment:
+      - TZ=Asia/Shanghai
+      - xpack.monitoring.collection.enabled=false
+      - node.name=es01
+      - cluster.name=${CLUSTER_NAME}
+      - discovery.type=single-node
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - bootstrap.memory_lock=true
+      - xpack.security.enabled=true
+      - xpack.security.http.ssl.enabled=false
+      - xpack.security.transport.ssl.enabled=false
+      - xpack.license.self_generated.type=${LICENSE}
+    mem_limit: ${ES_MEM_LIMIT}
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -s -u \"elastic:${ELASTIC_PASSWORD}\" http://localhost:9200 | grep -q 'You Know'",
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 120
+  kibana:
+    depends_on:
+      es01:
+        condition: service_healthy
+    image: docker.elastic.co/kibana/kibana:${STACK_VERSION}
+    labels:
+      co.elastic.logs/module: kibana
+    volumes:
+      - kibanadata:/usr/share/kibana/data
+    ports:
+      - ${KIBANA_PORT}:5601
+    environment:
+      - TZ=Asia/Shanghai
+      - telemetry.enabled=false
+      - telemetry.optIn=false
+      - SERVERNAME=kibana
+      - ELASTICSEARCH_HOSTS=http://es01:9200
+      - ELASTICSEARCH_USERNAME=kibana_system
+      - ELASTICSEARCH_PASSWORD=${KIBANA_PASSWORD}
+      - I18N_LOCALE=zh-CN
+      - XPACK_SECURITY_ENCRYPTIONKEY=${ENCRYPTION_KEY}
+      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=${ENCRYPTION_KEY}
+      - XPACK_REPORTING_ENCRYPTIONKEY=${ENCRYPTION_KEY}
+    mem_limit: ${KB_MEM_LIMIT}
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -s -I http://localhost:5601 | grep -q 'HTTP/1.1 302 Found'",
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 60
+
+  logstash:  # 新增Logstash服务
+    depends_on:
+      es01:  # 等待ES单节点就绪
+        condition: service_healthy
+    image: docker.elastic.co/logstash/logstash:${STACK_VERSION}
+    volumes:
+      - ./logstash/pipeline/logstash.conf:/usr/share/logstash/pipeline/logstash.conf  # 挂载自定义配置文件
+      - logstashdata:/usr/share/logstash/data  # 可选：Logstash数据持久化
+    environment:
+      - TZ=Asia/Shanghai
+      - xpack.monitoring.enabled=false
+      - ELASTIC_HOSTS=http://es01:9200
+      - ELASTIC_USER=elastic
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}  # 引用环境变量中的ES密码
+    mem_limit: ${LS_MEM_LIMIT}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9600"]  # 检查Logstash监控接口
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  esdata01:  # 仅保留单节点数据卷
+    driver: local
+  kibanadata:
+    driver: local
+  logstashdata:  # 新增Logstash数据卷
+    driver: local
